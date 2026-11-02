@@ -2163,9 +2163,17 @@ Note: This tool performs a basic verification. For complete security, you should
     # Show summary if multiple paying outputs
     paying_outputs = [o for o in outputs if o['value_satoshis'] > 0]
     if len(paying_outputs) > 1:
-        # Determine which output is the user's
+        # Determine which output is the user's. Decode the user's address to a
+        # hash160/witness-program the same way verify_address_in_outputs does,
+        # including BCH CashAddr when running in --bch mode.
         user_hash = None
-        if args.address.lower().startswith('bc1p'):
+        if chain == "bch":
+            decoded = cashaddr_decode(args.address)
+            if decoded is not None:
+                user_hash = decoded[1]
+            elif args.address.startswith('1') or args.address.startswith('3'):
+                user_hash = base58_decode(args.address)
+        elif args.address.lower().startswith('bc1p'):
             user_hash = bech32_decode_simple(args.address)
         elif args.address.lower().startswith('bc1'):
             user_hash = bech32_decode_simple(args.address)
