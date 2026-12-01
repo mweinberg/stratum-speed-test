@@ -42,6 +42,9 @@ Usage:
     
     # Analyze pool architecture (detect proxying)
     python3 verify_pool.py <pool_host> <pool_port> --analyze
+    
+    # Bitcoin testnet4 pool (tb1.../m.../n.../2... addresses)
+    python3 verify_pool.py <pool_host> <pool_port> <tb1_address> --testnet4
 
 Examples:
     python3 verify_pool.py solo.atlaspool.io 3333
@@ -49,6 +52,7 @@ Examples:
     python3 verify_pool.py solo.ckpool.org 3333 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa
     python3 verify_pool.py solo.ckpool.org 3333 -a
     python3 verify_pool.py solo-ca.solohash.co.uk 3333 --analyze
+    python3 verify_pool.py <testnet4_pool> 3333 tb1qdxclx2qxdh0g67j27v6y6ls0xm9cl2w2xktjq2 --testnet4
 
 What You'll See:
     • Block height being mined
@@ -60,9 +64,19 @@ What You'll See:
     • Architecture analysis (with --analyze)
     • Verification result: ✅ Found, ⚠️ Unknown, or ❌ Not Found
 
-Version: 1.3
+Version: 1.4
 
 Changelog:
+  1.4 - Added Bitcoin testnet4 support via the --testnet4 flag (tb1q/tb1p,
+        m/n and 2 addresses). Testnet3 and signet share the same address
+        encoding, so those address formats work too. Address decoding is now a
+        single shared helper used by both verification and the payout
+        breakdown.
+        Also included in this version: pools that send an empty extranonce1
+        (e.g. PowerPool) no longer abort at step 1.5; pool-signature extraction
+        reconstructs the full coinbase so it works when a pool splits the
+        script across coinb1/coinb2; the BCH payout breakdown labels the
+        miner's own output "(you)".
   1.3 - Added Bitcoin Cash (BCH) support via the --bch flag (CashAddr
         encode/decode, BCH coinbase inspection, P2PKH/P2SH only - no
         SegWit/Taproot). Known scam pools (zsolo.bid, luckymonster.pro,
@@ -783,6 +797,58 @@ def generate_random_bch_p2pkh_address() -> str:
     return cashaddr_encode(os.urandom(20).hex(), "P2PKH")
 
 
+# ---------------------------------------------------------------------------
+# Network parameters for the Bitcoin-family chains that share the same script
+# types and differ only in how addresses are encoded.
+#
+# testnet4 (BIP94) uses the same address encoding as testnet3 and signet (from
+# Bitcoin Core's chainparams): P2PKH version 111 (0x6f, addresses start with
+# 'm' or 'n'), P2SH version 196 (0xc4, start with '2'), bech32 HRP 'tb'.
+# Because those parameters are shared, an address alone cannot tell testnet4
+# apart from testnet3 or signet, so testnet4 is selected explicitly with
+# --testnet4 instead of being inferred from the address.
+#
+# Bitcoin Cash legacy (1.../3...) addresses use the Bitcoin mainnet versions,
+# so any chain not listed here falls back to "btc".
+# ---------------------------------------------------------------------------
+BTC_FAMILY_PARAMS = {
+    "btc": {
+        "hrp": "bc", "p2pkh": 0x00, "p2sh": 0x05,
+        "p2pkh_prefixes": ("1",), "p2sh_prefixes": ("3",),
+    },
+    "testnet4": {
+        "hrp": "tb", "p2pkh": 0x6f, "p2sh": 0xc4,
+        "p2pkh_prefixes": ("m", "n"), "p2sh_prefixes": ("2",),
+    },
+}
+
+
+def btc_params(chain: str) -> dict:
+    """Address-encoding parameters for a chain (defaults to Bitcoin mainnet)."""
+    return BTC_FAMILY_PARAMS.get(chain, BTC_FAMILY_PARAMS["btc"])
+
+
+# Display names and units per chain.
+CHAIN_INFO = {
+    "btc": {"name": "Bitcoin", "unit": "BTC"},
+    "bch": {"name": "Bitcoin Cash", "unit": "BCH"},
+    "testnet4": {"name": "Bitcoin Testnet4", "unit": "tBTC"},
+}
+
+
+def chain_unit(chain: str) -> str:
+    return CHAIN_INFO.get(chain, CHAIN_INFO["btc"])["unit"]
+
+
+def describe_reward(chain: str) -> str:
+    """Short description of the block reward for the intro text."""
+    if chain == "bch":
+        return "the full BCH block subsidy"
+    if chain == "testnet4":
+        return "the full testnet4 block subsidy - test coins with no monetary value"
+    return "~3.125 BTC"
+
+
 def hash_to_address(hash_hex: str, addr_type: str, chain: str = "btc") -> str:
     """
     Convert a hash to a readable Bitcoin address.
@@ -790,6 +856,7 @@ def hash_to_address(hash_hex: str, addr_type: str, chain: str = "btc") -> str:
     """
     try:
         import hashlib
+        params = btc_params(chain)
         
         # Bitcoin Cash uses CashAddr for P2PKH/P2SH. BCH has no SegWit/Taproot,
         # so only these two output types ever appear in a BCH coinbase.
@@ -798,8 +865,8 @@ def hash_to_address(hash_hex: str, addr_type: str, chain: str = "btc") -> str:
             return encoded if encoded else hash_hex
 
         if addr_type == "P2PKH":
-            # Encode as legacy address (1...)
-            version = bytes([0])
+            # Encode as legacy address (1... on mainnet, m.../n... on testnet4)
+            version = bytes([params['p2pkh']])
             hash_bytes = bytes.fromhex(hash_hex)
             data = version + hash_bytes
             checksum = hashlib.sha256(hashlib.sha256(data).digest()).digest()[:4]
@@ -822,8 +889,8 @@ def hash_to_address(hash_hex: str, addr_type: str, chain: str = "btc") -> str:
             return encoded
             
         elif addr_type == "P2SH":
-            # Encode as P2SH address (3...)
-            version = bytes([5])
+            # Encode as P2SH address (3... on mainnet, 2... on testnet4)
+            version = bytes([params['p2sh']])
             hash_bytes = bytes.fromhex(hash_hex)
             data = version + hash_bytes
             checksum = hashlib.sha256(hashlib.sha256(data).digest()).digest()[:4]
@@ -845,19 +912,19 @@ def hash_to_address(hash_hex: str, addr_type: str, chain: str = "btc") -> str:
             return encoded
             
         elif addr_type == "P2WPKH":
-            # Encode as bech32 (bc1q...) - witness v0, 20 bytes
+            # Encode as bech32 (bc1q... / tb1q...) - witness v0, 20 bytes
             hash_bytes = bytes.fromhex(hash_hex)
-            return bech32_encode('bc', 0, hash_bytes, 'bech32')
+            return bech32_encode(params['hrp'], 0, hash_bytes, 'bech32')
             
         elif addr_type == "P2WSH":
-            # Encode as bech32 (bc1q...) - witness v0, 32 bytes
+            # Encode as bech32 (bc1q... / tb1q...) - witness v0, 32 bytes
             hash_bytes = bytes.fromhex(hash_hex)
-            return bech32_encode('bc', 0, hash_bytes, 'bech32')
+            return bech32_encode(params['hrp'], 0, hash_bytes, 'bech32')
             
         elif addr_type == "P2TR":
-            # Encode as bech32m (bc1p...) - witness v1, 32 bytes
+            # Encode as bech32m (bc1p... / tb1p...) - witness v1, 32 bytes
             hash_bytes = bytes.fromhex(hash_hex)
-            return bech32_encode('bc', 1, hash_bytes, 'bech32m')
+            return bech32_encode(params['hrp'], 1, hash_bytes, 'bech32m')
             
         else:
             return hash_hex
@@ -900,8 +967,8 @@ def bech32_decode_simple(address: str) -> Optional[str]:
         # Bech32 character set
         charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
         
-        # Remove prefix
-        if not address.lower().startswith('bc1'):
+        # Remove prefix (mainnet 'bc1' or testnet 'tb1'; both are 3 characters)
+        if not address.lower().startswith(('bc1', 'tb1')):
             return None
         
         data_part = address[3:].lower()
@@ -932,66 +999,83 @@ def bech32_decode_simple(address: str) -> Optional[str]:
         return None
 
 
+def decode_user_address(address: str, chain: str = "btc") -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """
+    Decode a user-supplied payout address into (addr_type, hash_hex, error).
+
+    This is the single place that turns an address string into the script type
+    and hash/witness program to look for in the coinbase, for every supported
+    chain. Callers (verify_address_in_outputs and the payout breakdown) share it
+    so the two can never drift apart.
+
+    - btc:      1... / 3... / bc1q... / bc1p...
+    - testnet4: m... or n... / 2... / tb1q... / tb1p...
+    - bch:      CashAddr (bitcoincash:q.../p...) or legacy 1.../3...
+
+    On failure returns (None, None, <error message>).
+    """
+    params = btc_params(chain)
+    lower = address.lower()
+    bech_prefix = params['hrp'] + '1'
+
+    if chain == "bch":
+        # BCH has no SegWit/Taproot addresses.
+        decoded = cashaddr_decode(address)
+        if decoded is not None:
+            return decoded[0], decoded[1], None
+        if address.startswith('1'):
+            h = base58_decode(address)
+            if not h:
+                return None, None, "Could not decode legacy P2PKH address"
+            return "P2PKH", h, None
+        if address.startswith('3'):
+            h = base58_decode(address)
+            if not h:
+                return None, None, "Could not decode legacy P2SH address"
+            return "P2SH", h, None
+        return None, None, "Unrecognized BCH address format (expected CashAddr or legacy 1.../3...)"
+
+    if lower.startswith(bech_prefix + 'p'):
+        # Taproot address (bech32m, witness v1)
+        h = bech32_decode_simple(address)
+        if not h:
+            return None, None, "Could not decode Taproot address"
+        return "P2TR", h, None
+
+    if lower.startswith(bech_prefix):
+        # Bech32 address (P2WPKH = 20 bytes / 40 hex chars, P2WSH = 32 bytes / 64 hex chars)
+        h = bech32_decode_simple(address)
+        if not h:
+            return None, None, "Could not decode bech32 address"
+        return ("P2WPKH" if len(h) == 40 else "P2WSH"), h, None
+
+    if address.startswith(params['p2pkh_prefixes']):
+        h = base58_decode(address)
+        if not h:
+            return None, None, "Could not decode P2PKH address"
+        return "P2PKH", h, None
+
+    if address.startswith(params['p2sh_prefixes']):
+        h = base58_decode(address)
+        if not h:
+            return None, None, "Could not decode P2SH address"
+        return "P2SH", h, None
+
+    return None, None, "Unrecognized address format"
+
+
 def verify_address_in_outputs(outputs: list, btc_address: str, chain: str = "btc") -> Tuple[bool, str]:
     """
     Check if the Bitcoin address matches any output in the coinbase.
     Returns (found, details).
     """
-    unit = "BCH" if chain == "bch" else "BTC"
+    unit = chain_unit(chain)
     try:
-        # Decode the user's address to get hash
-        user_hash = None
-        addr_type_expected = None
+        # Decode the user's address to its script type and hash
+        addr_type_expected, user_hash, error = decode_user_address(btc_address, chain)
+        if error:
+            return False, error
 
-        if chain == "bch":
-            # BCH: accept CashAddr (bitcoincash:q.../p...) or legacy Base58
-            # (1.../3...). BCH has no SegWit/Taproot addresses.
-            decoded = cashaddr_decode(btc_address)
-            if decoded is not None:
-                addr_type_expected, user_hash = decoded
-            elif btc_address.startswith('1'):
-                user_hash = base58_decode(btc_address)
-                if not user_hash:
-                    return False, "Could not decode legacy P2PKH address"
-                addr_type_expected = "P2PKH"
-            elif btc_address.startswith('3'):
-                user_hash = base58_decode(btc_address)
-                if not user_hash:
-                    return False, "Could not decode legacy P2SH address"
-                addr_type_expected = "P2SH"
-            else:
-                return False, "Unrecognized BCH address format (expected CashAddr or legacy 1.../3...)"
-        elif btc_address.lower().startswith('bc1p'):
-            # Taproot address (bech32m, witness v1)
-            user_hash = bech32_decode_simple(btc_address)
-            if not user_hash:
-                return False, "Could not decode Taproot address"
-            addr_type_expected = "P2TR"
-            
-        elif btc_address.lower().startswith('bc1'):
-            # Bech32 address (P2WPKH or P2WSH)
-            user_hash = bech32_decode_simple(btc_address)
-            if not user_hash:
-                return False, "Could not decode bech32 address"
-            # P2WPKH = 20 bytes (40 hex chars), P2WSH = 32 bytes (64 hex chars)
-            addr_type_expected = "P2WPKH" if len(user_hash) == 40 else "P2WSH"
-            
-        elif btc_address.startswith('1'):
-            # Legacy P2PKH address
-            user_hash = base58_decode(btc_address)
-            if not user_hash:
-                return False, "Could not decode P2PKH address"
-            addr_type_expected = "P2PKH"
-            
-        elif btc_address.startswith('3'):
-            # P2SH address
-            user_hash = base58_decode(btc_address)
-            if not user_hash:
-                return False, "Could not decode P2SH address"
-            addr_type_expected = "P2SH"
-        else:
-            return False, "Unrecognized address format"
-        
         # Check each output
         for i, output in enumerate(outputs):
             addr_type = output['address_type']
@@ -1035,8 +1119,16 @@ def validate_bitcoin_address(address: str, chain: str = "btc") -> Tuple[bool, st
             return validate_cashaddr(address)
         # fall through to Base58 handling below for legacy 1.../3...
 
-    # P2PKH (1...) or P2SH (3...)
-    if address.startswith('1') or address.startswith('3'):
+    params = btc_params(chain)
+    bech_prefix = params['hrp'] + '1'
+    legacy_prefixes = params['p2pkh_prefixes'] + params['p2sh_prefixes']
+
+    # testnet4: reject mainnet addresses explicitly so the error is clear.
+    if chain == "testnet4" and (address.lower().startswith('bc1') or address.startswith(('1', '3'))):
+        return False, "This looks like a mainnet address; testnet4 addresses start with m, n, 2, or tb1"
+
+    # P2PKH (1... / m... / n...) or P2SH (3... / 2...)
+    if address.startswith(legacy_prefixes):
         try:
             alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
             
@@ -1059,20 +1151,20 @@ def validate_bitcoin_address(address: str, chain: str = "btc") -> Tuple[bool, st
             if checksum != expected_checksum:
                 return False, f"Invalid checksum (address may have a typo)"
             
-            # Verify version byte
+            # Verify version byte for this network
             version = decoded_bytes[0]
-            if address.startswith('1') and version != 0:
-                return False, f"Invalid version byte for P2PKH address (expected 0, got {version})"
-            if address.startswith('3') and version != 5:
-                return False, f"Invalid version byte for P2SH address (expected 5, got {version})"
+            if address.startswith(params['p2pkh_prefixes']) and version != params['p2pkh']:
+                return False, f"Invalid version byte for P2PKH address (expected {params['p2pkh']}, got {version})"
+            if address.startswith(params['p2sh_prefixes']) and version != params['p2sh']:
+                return False, f"Invalid version byte for P2SH address (expected {params['p2sh']}, got {version})"
             
             return True, ""
             
         except Exception as e:
             return False, f"Failed to decode address: {str(e)}"
     
-    # Bech32 (bc1...)
-    elif address.lower().startswith('bc1'):
+    # Bech32 (bc1... / tb1...)
+    elif address.lower().startswith(bech_prefix):
         charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
         
         # Check for invalid characters
@@ -1092,13 +1184,18 @@ def validate_bitcoin_address(address: str, chain: str = "btc") -> Tuple[bool, st
         return True, ""
     
     else:
-        return False, f"Unrecognized address format (should start with 1, 3, or bc1)"
+        if chain == "testnet4":
+            return False, "Unrecognized testnet4 address format (should start with m, n, 2, or tb1)"
+        msg = "Unrecognized address format (should start with 1, 3, or bc1)"
+        if address.lower().startswith('tb1'):
+            msg += " - this looks like a testnet address; re-run with --testnet4"
+        return False, msg
 
 
-def generate_random_p2wpkh_address() -> str:
+def generate_random_p2wpkh_address(chain: str = "btc") -> str:
     """
     Generate a random P2WPKH (SegWit) address for testing.
-    Returns a valid bc1q... address.
+    Returns a valid bc1q... address (tb1q... for testnet4).
     """
     import hashlib
     import os
@@ -1107,7 +1204,7 @@ def generate_random_p2wpkh_address() -> str:
     random_bytes = os.urandom(20)
     
     # Encode as bech32
-    hrp = 'bc'
+    hrp = btc_params(chain)['hrp']
     witver = 0
     
     # Convert to 5-bit groups
@@ -1485,6 +1582,18 @@ def test_all_address_types(host: str, port: int, timeout: int, password: str, ch
             ("P2WSH (SegWit)", "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3", "bc1q... (62 chars)"),
             ("P2TR (Taproot)", "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr", "bc1p..."),
         ]
+        if chain == "testnet4":
+            # Re-encode the same hashes with testnet4 address parameters, so
+            # every sample has a valid checksum by construction.
+            testnet_formats = {
+                "P2PKH": "m.../n...", "P2SH": "2...", "P2WPKH": "tb1q...",
+                "P2WSH": "tb1q... (62 chars)", "P2TR": "tb1p...",
+            }
+            converted = []
+            for name, mainnet_addr, _fmt in test_addresses:
+                addr_type, h, _err = decode_user_address(mainnet_addr, "btc")
+                converted.append((name, hash_to_address(h, addr_type, "testnet4"), testnet_formats[addr_type]))
+            test_addresses = converted
     
     print("=" * 70)
     print("SOLO MINING POOL VERIFICATION")
@@ -1499,7 +1608,7 @@ def test_all_address_types(host: str, port: int, timeout: int, password: str, ch
     print("5. VERIFYING your address appears in the coinbase outputs")
     print()
     print("WHY THIS MATTERS:")
-    reward_hint = "~3.125 BTC" if chain == "btc" else "the full BCH block subsidy"
+    reward_hint = describe_reward(chain)
     print(f"In true solo mining, if you find a block, the reward (currently {reward_hint})")
     print("should go directly to YOUR address - not the pool's address. This tool")
     print("confirms the pool is configured correctly by checking the actual block")
@@ -1808,19 +1917,25 @@ Note: This tool performs a basic verification. For complete security, you should
                              'username, optionally with a worker: <username>.<worker> '
                              '(e.g. --username noname or --username noname.test)')
     parser.add_argument('--password', default='x', help='Password (default: x)')
-    parser.add_argument('--bch', action='store_true',
-                        help='Verify a Bitcoin Cash (BCH) pool: accept CashAddr '
-                             '(bitcoincash:q.../p...) and legacy addresses, use BCH '
-                             'coinbase inspection, disable SegWit/Taproot types')
+    chain_group = parser.add_mutually_exclusive_group()
+    chain_group.add_argument('--bch', action='store_true',
+                             help='Verify a Bitcoin Cash (BCH) pool: accept CashAddr '
+                                  '(bitcoincash:q.../p...) and legacy addresses, use BCH '
+                                  'coinbase inspection, disable SegWit/Taproot types')
+    chain_group.add_argument('--testnet4', action='store_true',
+                             help='Verify a Bitcoin testnet4 pool: accept testnet addresses '
+                                  '(tb1q.../tb1p..., m.../n..., 2...). Testnet3 and signet '
+                                  'use the same address encoding, so this flag works for '
+                                  'their address format too')
     parser.add_argument('--timeout', type=int, default=30, help='Timeout in seconds (default: 30)')
     parser.add_argument('--retries', type=int, default=2, help='Number of retries for slow pools (default: 2)')
     
     args = parser.parse_args()
 
-    # Chain context: 'bch' when --bch is supplied, otherwise 'btc'.
-    chain = "bch" if args.bch else "btc"
-    unit = "BCH" if chain == "bch" else "BTC"
-    coin_name = "Bitcoin Cash" if chain == "bch" else "Bitcoin"
+    # Chain context: 'bch' with --bch, 'testnet4' with --testnet4, otherwise 'btc'.
+    chain = "bch" if args.bch else ("testnet4" if args.testnet4 else "btc")
+    unit = chain_unit(chain)
+    coin_name = CHAIN_INFO[chain]["name"]
 
     # Detect known scam pools. We no longer BLOCK the user - the tool should
     # still demonstrate the scam mechanics for educational purposes. Instead we
@@ -1864,7 +1979,7 @@ Note: This tool performs a basic verification. For complete security, you should
             args.address = generate_random_bch_p2pkh_address()
             addr_label = "P2PKH CashAddr"
         else:
-            args.address = generate_random_p2wpkh_address()
+            args.address = generate_random_p2wpkh_address(chain)
             addr_label = "P2WPKH"
         print("=" * 70)
         print(f"No address provided - using random {addr_label} address for testing")
@@ -1894,6 +2009,12 @@ Note: This tool performs a basic verification. For complete security, you should
             print("  • Legacy P2PKH:      Starts with '1'")
             print("  • Legacy P2SH:       Starts with '3'")
             print("  (SegWit/Taproot bc1... addresses do not exist on Bitcoin Cash)")
+        elif chain == "testnet4":
+            print("  • P2PKH (Legacy):  Starts with 'm' or 'n'")
+            print("  • P2SH:            Starts with '2'")
+            print("  • P2WPKH (SegWit): Starts with 'tb1q'")
+            print("  • P2WSH (SegWit):  Starts with 'tb1q' (longer)")
+            print("  • P2TR (Taproot):  Starts with 'tb1p'")
         else:
             print("  • P2PKH (Legacy):  Starts with '1' (e.g., 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa)")
             print("  • P2SH:            Starts with '3' (e.g., 3EExK1K1TF3v7zsFtQHt14XqexCwgmXM1y)")
@@ -1918,7 +2039,7 @@ Note: This tool performs a basic verification. For complete security, you should
     print("5. VERIFYING your address appears in the coinbase outputs")
     print()
     print("WHY THIS MATTERS:")
-    reward_hint = "~3.125 BTC" if chain == "btc" else "the full BCH block subsidy"
+    reward_hint = describe_reward(chain)
     print(f"In true solo mining, if you find a block, the reward (currently {reward_hint})")
     print("should go directly to YOUR address - not the pool's address. This tool")
     print("confirms the pool is configured correctly by checking the actual block")
@@ -2163,22 +2284,10 @@ Note: This tool performs a basic verification. For complete security, you should
     # Show summary if multiple paying outputs
     paying_outputs = [o for o in outputs if o['value_satoshis'] > 0]
     if len(paying_outputs) > 1:
-        # Determine which output is the user's. Decode the user's address to a
-        # hash160/witness-program the same way verify_address_in_outputs does,
-        # including BCH CashAddr when running in --bch mode.
-        user_hash = None
-        if chain == "bch":
-            decoded = cashaddr_decode(args.address)
-            if decoded is not None:
-                user_hash = decoded[1]
-            elif args.address.startswith('1') or args.address.startswith('3'):
-                user_hash = base58_decode(args.address)
-        elif args.address.lower().startswith('bc1p'):
-            user_hash = bech32_decode_simple(args.address)
-        elif args.address.lower().startswith('bc1'):
-            user_hash = bech32_decode_simple(args.address)
-        elif args.address.startswith('1') or args.address.startswith('3'):
-            user_hash = base58_decode(args.address)
+        # Determine which output is the user's. Uses the same decoder as
+        # verify_address_in_outputs so every chain (BTC, BCH, testnet4) is
+        # handled in one place.
+        _addr_type, user_hash, _err = decode_user_address(args.address, chain)
 
         print("    " + "=" * 66)
         print("    PAYOUT BREAKDOWN:")
