@@ -7,7 +7,7 @@ to help you find the fastest pool from your location. Measures both network
 latency (ping) and actual stratum protocol handshake times.
 
 Features:
-  • Tests 20 popular solo mining pools worldwide
+  • Tests 24 popular solo mining pools worldwide
   • Concurrent testing for fast results (~10 seconds)
   • Multiple runs for accuracy (--runs 1-3)
   • TLS connection testing (-t/--tls flag) for secure stratum connections
@@ -76,8 +76,8 @@ from statistics import mean, median
 #   4. display_name (str): Human-readable name shown in results
 #   5. location (str): Country code (ISO 3166-1 alpha-2) or "*MANY*" for Anycast
 #
-# Location codes: AU=Australia, CH=Switzerland, DE=Germany, FR=France, NL=Netherlands,
-#                 RU=Russia, UK=United Kingdom, US=United States, *MANY*=Anycast (multiple locations)
+# Location codes: AU=Australia, BR=Brazil, CH=Switzerland, DE=Germany, FR=France, NL=Netherlands,
+#                 RU=Russia, SG=Singapore, UK=United Kingdom, US=United States, *MANY*=Anycast (multiple locations)
 PREDEFINED_SERVERS = [
     ("solo.atlaspool.io", 3333, 4333, "AtlasPool.io", "*MANY*"),  # Anycast - Global edge network
     ("ausolo.ckpool.org", 3333, 0, "AU CKPool", "AU"),      # Australia
@@ -95,12 +95,17 @@ PREDEFINED_SERVERS = [
     ("pool.satoshiradio.nl", 3333, 0, "Satoshi Radio", "NL"),  # Netherlands
     ("solo.stratum.braiins.com", 3333, 0, "Braiins Solo", "DE"),  # Germany
     ("de.kano.is", 3333, 0, "KanoPool DE", "DE"),  # Germany
+    ("eu-btc.solofury.com", 6060, 16060, "DE SoloFury", "DE"),  # Germany
  
     ("solo.ckpool.org", 3333, 0, "US CKPool", "US"),          # United States
     ("parasite.wtf", 42069, 0, "Parasite Pool", "US"),          # United States
     ("public-pool.io", 3333, 4333, "Public Pool", "US"),           # United States
     ("solo.cat", 3333, 0, "solo.cat", "US"),                        # United States
     ("solo-ca.solohash.co.uk", 3333, 0, "US SoloHash", "US"),                        # United States
+    ("btc.solofury.com", 6060, 16060, "US SoloFury", "US"),                        # United States
+
+    ("asia-btc.solofury.com", 6060, 16060, "SG SoloFury", "SG"),  # Singapore
+    ("lat-btc.solofury.com", 6060, 16060, "BR SoloFury", "BR"),  # Brazil
 ]
 
 # Global flag to track if ping is available
