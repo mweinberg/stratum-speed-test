@@ -69,6 +69,7 @@ This tests both regular and TLS connections, showing response times for each. TL
 - Public Pool (port 4333)
 - SoloMining.de (port 4333)
 - Noderunners (port 1336)
+- SoloFury (port 16060)
 
 **New in v1.4:** Skip certificate verification for testing IP addresses:
 
@@ -174,13 +175,16 @@ python stratum_test.py --runs 3 --json > results.json
 
 ## Preconfigured Mining Pools
 
-The script includes 20 popular Bitcoin solo mining pools.  This list is not exhaustive, and the author intends no slight to any missing pools!  Feel free to submit a pull request or comment on other solo mining pools which should be considered for inclusion.
+The script includes 24 popular Bitcoin solo mining pools.  This list is not exhaustive, and the author intends no slight to any missing pools!  Feel free to submit a pull request or comment on other solo mining pools which should be considered for inclusion.
 
 ### Global/Anycast
 - **AtlasPool.io** - `solo.atlaspool.io:3333` (TLS: 4333) - Global edge network
 
 ### Australia (AU)
 - **AU CKPool** - `ausolo.ckpool.org:3333`
+
+### Brazil (BR)
+- **BR SoloFury** - `lat-btc.solofury.com:6060` (TLS: 16060)
 
 ### Switzerland (CH)
 - **Blitzpool** - `blitzpool.yourdevice.ch:3333`
@@ -194,12 +198,16 @@ The script includes 20 popular Bitcoin solo mining pools.  This list is not exha
 - **Noderunners** - `pool.noderunners.network:1337` (TLS: 1336)
 - **Braiins Solo** - `solo.stratum.braiins.com:3333`
 - **KanoPool DE** - `de.kano.is:3333`
+- **DE SoloFury** - `eu-btc.solofury.com:6060` (TLS: 16060)
 
 ### France (FR)
 - **FindMyBlock** - `eu.findmyblock.xyz:3335`
 
 ### Netherlands (NL)
 - **Satoshi Radio** - `pool.satoshiradio.nl:3333`
+
+### Singapore (SG)
+- **SG SoloFury** - `asia-btc.solofury.com:6060` (TLS: 16060)
 
 ### United Kingdom (UK)
 - **UK SoloHash** - `solo.solohash.co.uk:3333`
@@ -211,6 +219,7 @@ The script includes 20 popular Bitcoin solo mining pools.  This list is not exha
 - **Public Pool** - `public-pool.io:3333` (TLS: 4333)
 - **solo.cat** - `solo.cat:3333`
 - **US SoloHash** - `solo-ca.solohash.co.uk:3333`
+- **US SoloFury** - `btc.solofury.com:6060` (TLS: 16060)
 
 ## Example Output
 
