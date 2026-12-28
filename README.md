@@ -211,6 +211,7 @@ The script includes 20 popular Bitcoin solo mining pools.  This list is not exha
 - **Public Pool** - `public-pool.io:3333` (TLS: 4333)
 - **solo.cat** - `solo.cat:3333`
 - **US SoloHash** - `solo-ca.solohash.co.uk:3333`
+- **MekkaHash** - `pool.mekkalabs.io:3333`
 
 ## Example Output
 
